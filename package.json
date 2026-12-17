@@ -1,0 +1,1 @@
+{"name":"gunluk-planlayici","version":"1.0.0","private":true,"description":"Gunluk planlayici","dependencies":{"@capacitor/core":"^9.2.0","@capacitor/ios":"^9.2.0","@capacitor/local-notifications":"^9.0.0","@capacitor/status-bar":"^9.0.2"},"devDependencies":{"@capacitor/cli":"^9.2.0"}}
