@@ -1,5 +1,6 @@
 (function () {
   'use strict';
+  var APP_VER = 2;
 
   /* ---------- yardımcılar ---------- */
   var KEY = 'planlayici-v1';
@@ -44,7 +45,7 @@
     notes: saved.notes || [],
     nextId: saved.nextId || 1,
     settings: Object.assign({ theme: 'mor', snow: !reduceMotion, speed: 2 }, saved.settings || {}),
-    ui: { sheet: null, note: null, banner: null, perm: 'unknown' }
+    ui: { sheet: null, note: null, banner: null, perm: 'unknown', upd: { busy: false, ready: false, msg: '', newVer: 0 } }
   };
 
   function save() {
@@ -191,6 +192,9 @@
       '<div class="chips">' + (nativeLN() && S.ui.perm !== 'granted' ? '<button class="chip on" data-act="perm">İzin ver</button>' : '') +
       '<button class="chip" data-act="testnotif">Test bildirimi</button></div>' +
       '<div class="hint">Her gün tekrarlayan görevler, seçtiğin saatlerde (örneğin 12:00, 18:00, 21:00) yapılmadıysa “Bu görevi yapmayı unuttun” diye hatırlatır. Görevi tamamlayınca o günün kalan hatırlatmaları iptal olur.</div></div>' +
+      '<div class="panel"><h2>Güncelleme</h2><div class="status">' + esc(updText()) + '</div>' +
+      '<div class="chips"><button class="chip" data-act="updcheck">Güncellemeyi denetle</button>' +
+      (S.ui.upd.ready ? '<button class="chip on" data-act="updapply">Şimdi yenile</button>' : '') + '</div></div>' +
       '<div class="hint" style="padding:0 6px">Verilerin yalnızca bu telefonda saklanır.</div>';
   }
 
@@ -244,7 +248,7 @@
           return '<button class="cw' + (on ? ' on' : '') + '" data-act="ntcol" data-i="' + i + '" data-v="' + c[0] + '" aria-label="Yazı rengi: ' + c[1] + '" aria-pressed="' + on + '"><i style="background:var(--c-' + c[0] + ')"></i></button>';
         }).join('') + '</div>';
       return '<div class="eb"><div class="r1">' + mk +
-        '<input type="text" data-in="nb.text" data-i="' + i + '" value="' + esc(b.text) + '" placeholder="' + ph + '" aria-label="' + ph + '" style="' + inputStyle + '" autocomplete="off">' +
+        '<textarea rows="1" data-in="nb.text" data-i="' + i + '" placeholder="' + ph + '" aria-label="' + ph + '" style="' + inputStyle + '" autocomplete="off" enterkeyhint="enter">' + esc(b.text) + '</textarea>' +
         '<button class="rm" data-act="nrm" data-i="' + i + '" aria-label="Bu satırı sil">' + ICON.trash + '</button></div>' + fmt + '</div>';
     }).join('');
     return '<div class="editor" role="dialog" aria-modal="true" aria-label="Not düzenleyici">' +
@@ -274,6 +278,7 @@
     root.innerHTML = '<main class="content">' + body + '</main>' +
       (showFab ? '<button class="fab" data-act="fab" aria-label="' + (S.tab === 'notes' ? 'Yeni not ekle' : 'Yeni görev ekle') + '">' + ICON.plus + '</button>' : '') +
       tabbar() + sheetView() + editorView() + bannerView();
+    autosizeAll();
     SCROLLERS.forEach(function (s, i) { var el = root.querySelector(s); if (el && scrolls[i]) el.scrollTop = scrolls[i]; });
     applyChrome();
   }
@@ -378,6 +383,8 @@
     speed: function (d) { S.settings.speed = Number(d.v); save(); },
     perm: function () { ensurePermission(true).then(function () { render(); }); },
     testnotif: function () { testNotification(); },
+    updcheck: function () { checkUpdate(true); },
+    updapply: function () { location.reload(); },
     bannerclose: function () { S.ui.banner = null; }
   };
 
@@ -401,8 +408,15 @@
     else if (k === 'sh.date') S.ui.sheet.date = el.value;
     else if (k === 'sh.time') S.ui.sheet.time = el.value;
     else if (k === 'n.title') S.ui.note.title = el.value;
-    else if (k === 'nb.text') S.ui.note.blocks[Number(el.dataset.i)].text = el.value;
+    else if (k === 'nb.text') { S.ui.note.blocks[Number(el.dataset.i)].text = el.value; autosize(el); }
   });
+
+  /* not satırları: çok satırlı, yazdıkça uzayan kutu */
+  function autosize(el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; }
+  function autosizeAll() {
+    var list = document.querySelectorAll('.eb textarea');
+    for (var i = 0; i < list.length; i++) autosize(list[i]);
+  }
 
   /* ---------- bildirimler (Capacitor LocalNotifications) ---------- */
   function plugin(name) {
@@ -530,9 +544,60 @@
   }
   window.addEventListener('resize', function () { if (S.settings.snow) snowRestart(); });
 
+  /* ---------- uzaktan güncelleme ---------- */
+  var UPD_BASE = 'https://raw.githubusercontent.com/iamvuxy/planlayici/main/www/';
+  var lastCheck = 0;
+  function fetchText(name, v) {
+    return fetch(UPD_BASE + name + '?v=' + v, { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('http ' + r.status);
+      return r.text();
+    });
+  }
+  function storedVer() {
+    try { var u = JSON.parse(localStorage.getItem('pl-upd') || 'null'); return u && u.v ? Number(u.v) : 0; } catch (e) { return 0; }
+  }
+  function checkUpdate(manual) {
+    var U = S.ui.upd;
+    if (U.busy) return Promise.resolve();
+    U.busy = true; lastCheck = Date.now();
+    if (manual) { U.msg = 'Denetleniyor…'; render(); }
+    return fetch(UPD_BASE + 'version.json?t=' + Date.now(), { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+      .then(function (m) {
+        var v = Number(m.v);
+        if (!v) throw new Error('sürüm yok');
+        if (v <= Math.max(APP_VER, storedVer())) return 'uptodate';
+        if (v === Number(localStorage.getItem('pl-bad') || 0)) return 'bad';
+        return Promise.all([fetchText('app.js', v), fetchText('style.css', v)]).then(function (f) {
+          var mm = /var APP_VER = (\d+);/.exec(f[0]);
+          if (!mm || Number(mm[1]) !== v || f[0].length < 5000 || f[1].length < 500) throw new Error('bozuk dosya');
+          localStorage.setItem('pl-upd', JSON.stringify({ v: v, js: f[0], css: f[1] }));
+          U.newVer = v;
+          return 'ready';
+        });
+      })
+      .catch(function () { return 'fail'; })
+      .then(function (res) {
+        U.busy = false;
+        if (res === 'ready') {
+          U.ready = true; U.msg = 'Yeni sürüm (' + U.newVer + ') indirildi.';
+          if (!manual) S.ui.banner = { time: 'GÜNCELLEME', title: 'Yeni sürüm hazır', body: 'Ayarlar sekmesinden “Şimdi yenile”ye bas ya da uygulamayı kapatıp aç.' };
+        }
+        else if (res === 'uptodate') U.msg = 'Uygulama güncel.';
+        else if (res === 'bad') U.msg = 'Son sürüm bu telefonda çalışmadı, atlandı.';
+        else U.msg = 'Denetlenemedi. İnternet bağlantısını kontrol et.';
+        if (manual || res === 'ready') render();
+      });
+  }
+  function updText() {
+    var U = S.ui.upd;
+    return 'Sürüm ' + APP_VER + (window.__PL && window.__PL.updated ? ' (internetten güncellendi)' : '') + (U.msg ? ' · ' + U.msg : '');
+  }
+
   /* ---------- açılış ---------- */
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) { snowStop(); return; }
+    if (Date.now() - lastCheck > 30 * 60 * 1000) checkUpdate(false);
     var today = todayISO();
     if (S.lastToday && S.lastToday !== today) S.selDate = today;
     S.lastToday = today;
@@ -544,6 +609,12 @@
   render();
   snowRestart();
   refreshPerm().then(function () { scheduleNotifs(); if (S.tab === 'settings') render(); });
+  // açılış başarılı: yükleyiciye haber ver, güncelleme varsa denetle
+  if (window.__PL) {
+    window.__PL.ok = true;
+    setTimeout(function () { localStorage.removeItem('pl-boot'); }, 3000);
+  }
+  checkUpdate(false);
   // geliştirme/test için
-  window.__planner = { S: S, render: render };
+  window.__planner = { S: S, render: render, checkUpdate: checkUpdate };
 })();

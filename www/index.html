@@ -5,11 +5,46 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="format-detection" content="telephone=no">
 <title>Planlayıcı</title>
-<link rel="stylesheet" href="style.css">
+<script>
+/* Yükleyici: telefona indirilmiş daha yeni bir sürüm varsa onu, yoksa uygulamayla gelen dosyaları kullanır.
+   BUNDLED sayısı, app.js içindeki APP_VER ile aynı olmalı. */
+(function () {
+  var BUNDLED = 2;
+  var u = null;
+  try { u = JSON.parse(localStorage.getItem('pl-upd') || 'null'); } catch (e) { u = null; }
+  var tries = Number(localStorage.getItem('pl-boot') || 0);
+  if (u && (u.v <= BUNDLED || !u.js || !u.css)) { localStorage.removeItem('pl-upd'); u = null; }
+  /* iki açılış üst üste başarısızsa güncellemeyi at, aynı sürümü bir daha indirme */
+  if (u && tries >= 2) {
+    localStorage.setItem('pl-bad', String(u.v));
+    localStorage.removeItem('pl-upd'); localStorage.removeItem('pl-boot'); u = null;
+  }
+  window.__PL = { bundled: BUNDLED, using: u ? u.v : BUNDLED, updated: !!u };
+  if (u) {
+    localStorage.setItem('pl-boot', String(tries + 1));
+    /* açılışta hata olursa hemen eski sürüme dön */
+    window.addEventListener('error', function onErr() {
+      if (window.__PL.ok) return;
+      window.removeEventListener('error', onErr);
+      localStorage.setItem('pl-bad', String(u.v));
+      localStorage.removeItem('pl-upd'); localStorage.removeItem('pl-boot');
+      location.reload();
+    });
+  }
+  window.__PL.load = function () {
+    var s = document.createElement('script');
+    if (u) { s.textContent = u.js; } else { s.src = 'app.js'; }
+    document.body.appendChild(s);
+  };
+  var head = document.head;
+  if (u) { var st = document.createElement('style'); st.textContent = u.css; head.appendChild(st); }
+  else { var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'style.css'; head.appendChild(l); }
+})();
+</script>
 </head>
 <body data-theme="mor">
 <div id="app"></div>
 <canvas id="snow" aria-hidden="true"></canvas>
-<script src="app.js"></script>
+<script>window.__PL.load();</script>
 </body>
 </html>
